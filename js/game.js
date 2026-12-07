@@ -86,6 +86,15 @@
   const inBox = (b) => b.x > FW - BOXD && b.y > BOXY0 && b.y < BOXY1;
   ISO.inBox = inBox; ISO.SPOTX = SPOTX;
   const GCY = (GY0 + GY1) / 2;
+  // Team matches (opt-in: Game.create({ team: {...} }); G.tm exists only then, so the default game is untouched). A two-goal pitch, x in [0, TM.L],
+  // y in [0, FH] (the same width and goal mouths as the drill area): team 0 attacks the net at x = L (team 1's keeper), team 1 the net at x = 0
+  // (team 0's keeper). Everything goal-relative goes through net(G, team): in the default game both teams attack x = FW in direction +1.
+  const TM = Object.freeze({ L: 1200, HALF: 108, SET_R: 90, SET_MAX: 5, FORM: [[0.28, 0.5], [0.58, 0.24], [0.58, 0.76], [0.86, 0.5], [0.42, 0.5], [0.75, 0.3], [0.75, 0.7]] });      // FORM: outfield spots [depth of own half from own goal, width], 5v5 uses the first four
+  const NET1 = Object.freeze({ x: FW, s: 1 });
+  const net = (G, t) => (G.tm ? G.tm.nets[t] : NET1);      // the net team t attacks: goal line x, direction s
+  const RX = (G) => (G.tm ? G.tm.L : FW);      // the right-hand goal line
+  const boxAt = (b, gx, s) => s * (gx - b.x) < BOXD && b.y > BOXY0 && b.y < BOXY1;      // inside the box in front of the goal line gx that is attacked in direction s
+  const keeperOf = (G, t) => G.keepers[t] || G.keeper;      // team t's own keeper (team mode); the default game has only team 1's
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -349,7 +358,7 @@
       const strong = p.def.foot === 'L' ? 'L' : 'R';
       return { kind, foot: weak ? (strong === 'R' ? 'L' : 'R') : strong, weak: !!weak, pressure, reach: !!reach };
     };
-    const gx = FW, goalD = hyp(gx - p.x, GCY - p.y);
+    const gx = net(G, p.team).x, goalD = hyp(gx - p.x, GCY - p.y);
     if (ft) {
       const toward = spd > 1 && d > 0 ? (p.vx * dx + p.vy * dy) / (spd * d) : 0;
       const sinceB = G.t - (b.bncAt == null ? -9 : b.bncAt);
@@ -366,8 +375,8 @@
   }
 
   function shoot(G, p, type, power, ft, mx, my, hasIn) {
-    const b = G.ball, a = p.a, K = G.keeper;
-    const gx = FW;
+    const b = G.ball, a = p.a, N = net(G, p.team), K = G.tm ? keeperOf(G, 1 - p.team) : G.keeper;
+    const gx = N.x;
     const dGoal = hyp(gx - b.x, GCY - b.y);
     const facingGoal = hasIn ? mx * p.dir > -0.3 : Math.cos(p.face) * p.dir > -0.3;
     let aim, tgtY = GCY, atGoal = facingGoal && dGoal < 760;
@@ -380,7 +389,7 @@
     } else aim = hasIn ? Math.atan2(my, mx) : p.face;
     if (p.aim) {       // mouse aiming: strike toward the cursor
       aim = Math.atan2(p.aim.y - b.y, p.aim.x - b.x);
-      atGoal = Math.cos(aim) > 0.05;
+      atGoal = Math.cos(aim) * N.s > 0.05;
       if (atGoal) tgtY = b.y + Math.tan(aim) * (gx - b.x);
     }
 
@@ -474,6 +483,8 @@
     ev(G, 'kick', { power: clamp(v / 800, 0.2, 1), shot: b.shot.type, kind, foot: R.foot, weak: !!weak, p });
   }
 
+  // Who may wind up a shot: the drill's attacker without a pending clear; in a team match anyone whose side has the ball (p.atk, set each step)
+  const mayShoot = (G, p) => (G.tm ? p.atk : p.team === G.attacker && G.mustClear !== p.team);
   function handleCharge(G, p, inp, mx, my, hasIn, dt) {
     const b = G.ball, pr = p.prev, owner = b.owner === p;
     const TYPES = [['shoot', 'normal'], ['finesse', 'finesse'], ['chip', 'power'], ['lob', 'chip']];     // the 'chip' input key fires the power shot; 'lob' is the chip shot
@@ -483,12 +494,12 @@
           const held = p.bufKey === key ? p.bufHold : 0;       // a buffered press arrives already wound up by however long it has been held
           p.bufKey = null; p.bufT = 0;
           if (owner) {
-            if (p.team === G.attacker && G.mustClear !== p.team) { p.charge = { type, key, t: held, ft: false }; break; }
+            if (mayShoot(G, p)) { p.charge = { type, key, t: held, ft: false }; break; }
             if (G.t - p.cfT > 0.8) { p.cfT = G.t; ev(G, 'clearfirst', { p, team: p.team }); }      // the team that must clear cannot shoot: no charge starts
             continue;
           }
           const d = hyp(b.x - p.x, b.y - p.y);
-          if (p.team === G.attacker && G.mustClear !== p.team && !b.owner && !b.holder && !b.thrown && d < C.SHOT.T.ftPress && b.z < 90) { p.charge = { type, key, t: 0, ft: true }; break; }
+          if (mayShoot(G, p) && !b.owner && !b.holder && !b.thrown && d < C.SHOT.T.ftPress && b.z < 90) { p.charge = { type, key, t: 0, ft: true }; break; }
           if (key === 'shoot') { startTackle(G, p, inp, mx, my, hasIn); return; }
         }
       }
@@ -496,7 +507,7 @@
     const c = p.charge;
     if (!c) return;
     c.t += dt;
-    if (c.ft && (p.team !== G.attacker || G.mustClear === p.team)) p.charge = null;      // the attack flipped while the first-time charge wound up: no shot
+    if (c.ft && !mayShoot(G, p)) p.charge = null;      // the attack flipped while the first-time charge wound up: no shot
     else if (c.ft) {
       const d = hyp(b.x - p.x, b.y - p.y);
       const reach = !b.holder && !b.thrown && (owner || (!b.owner && resolveStrike(G, p, c.type, true, hasIn ? Math.atan2(my, mx) : p.face).reach));
@@ -526,11 +537,31 @@
     }
     return PS.vMax;
   }
+  // Team match: the teammate the stick points at (an angle cost plus a little distance), else the most forward one in reach. A teammate
+  // with an opponent standing in the lane costs more. Pure, no RNG.
+  function passTarget(G, p, mx, my, hasIn) {
+    let best = null, bc = 1e9;
+    const ux = hasIn ? mx : p.dir, uy = hasIn ? my : 0, ul = hyp(ux, uy) || 1;
+    for (const t of G.players) {
+      if (t === p || t.team !== p.team || t.state === 'away') continue;
+      const dx = t.x - p.x, dy = t.y - p.y, d = hyp(dx, dy) || 1;
+      const cos = (dx * ux + dy * uy) / (d * ul);
+      let c = (1 - cos) * (hasIn ? 900 : 300) + d * 0.35;
+      for (const o of G.players) {
+        if (o.team === p.team || o.state === 'away') continue;
+        const tp = clamp(((o.x - p.x) * dx + (o.y - p.y) * dy) / (d * d), 0, 1);
+        if (tp > 0.08 && tp < 0.95 && hyp(o.x - p.x - dx * tp, o.y - p.y - dy * tp) < 26) c += 260;
+      }
+      if (c < bc) { bc = c; best = t; }
+    }
+    return best;
+  }
   function doPass(G, p, mx, my, hasIn) {
     const b = G.ball;
     // auto-aim: the pass always goes to your teammate, wherever you are facing
     let best = null, bd = 1e9;
-    for (const t of G.players) {
+    if (G.tm) best = passTarget(G, p, mx, my, hasIn);      // team match: the teammate the stick points at
+    else for (const t of G.players) {
       if (t === p || t.team !== p.team || t.state === 'away') continue;
       const d = hyp(t.x - p.x, t.y - p.y);
       if (d < bd) { bd = d; best = t; }
@@ -538,7 +569,7 @@
     if (!best) return;
     let d = hyp(best.x - p.x, best.y - p.y);
     const lead = Math.min(0.55, d / 450);
-    const tx = clamp(best.x + best.vx * lead, 4 - C.BACK, FW - 4), ty = clamp(best.y + best.vy * lead, 4, FH - 4);
+    const tx = G.tm ? clamp(best.x + best.vx * lead, 4, G.tm.L - 4) : clamp(best.x + best.vx * lead, 4 - C.BACK, FW - 4), ty = clamp(best.y + best.vy * lead, 4, FH - 4);
     d = hyp(tx - b.x, ty - b.y) || 1;
     const S = surf(G), ang = Math.atan2(ty - b.y, tx - b.x);
     let v = passSpeed(d, S) * (0.94 + 0.06 * q(p.a.lng)) * S.zip, err = G.gauss() * lerp(0.07, 0.015, q(p.a.lng));
@@ -591,7 +622,7 @@
       b.vx = Math.cos(an) * sp; b.vy = Math.sin(an) * sp;
       b.lastKicker = t; b.kickT = 0; b.lastTouch = t.team; b.shot = null; b.spin = b.tsp = 0; mark(G);
     };
-    if (!o && throwSafe(b)) return;
+    if (!o && throwSafe(G, b)) return;
     if (!o) { knock(slide ? 400 : 230, 0.4); t.won = true; ev(G, 'tackle', { p: t, loose: true }); return; }
     if (o.team === t.team) return;
     let bonus = 0;
@@ -644,7 +675,7 @@
     const b = G.ball, sh = b.shot;
     if (!sh || sh.team === p.team || b.owner || b.holder) return null;
     const sp2 = b.vx * b.vx + b.vy * b.vy;
-    if (sp2 < 150 * 150 || b.vx < 60) return null;
+    if (sp2 < 150 * 150 || b.vx * net(G, sh.team).s < 60) return null;
     const t = ((p.x - b.x) * b.vx + (p.y - b.y) * b.vy) / sp2;
     if (t < 0.02 || t > 0.9) return null;
     const px = b.x + b.vx * t, py = b.y + b.vy * t, z = b.z + b.vz * t - 0.5 * C.GRAV * t * t;
@@ -654,7 +685,7 @@
   function autoTackle(G, p, inp) {
     const o = G.ball.owner;
     if (!o || o.team === p.team || p.chaseCd > 0 || p.exhausted) return false;
-    const gdx = FW - o.x, gdy = GCY - o.y, gl = hyp(gdx, gdy) || 1;
+    const gdx = net(G, o.team).x - o.x, gdy = GCY - o.y, gl = hyp(gdx, gdy) || 1;
     const along = ((p.x - o.x) * gdx + (p.y - o.y) * gdy) / gl, d = hyp(o.x - p.x, o.y - p.y);
     if (along > -4 || d > 58) return false;
     p.chaseCd = 1.4;
@@ -677,7 +708,7 @@
 
   function focusSteer(G, p, hasIn, maxV, dt) {
     const b = G.ball, o = b.owner && b.owner.team !== p.team ? b.owner : null;
-    const gx = FW, tx0 = o ? o.x + o.vx * 0.05 : b.x, ty0 = o ? o.y + o.vy * 0.05 : b.y;      // aim where they are about to be, not where they were
+    const gx = net(G, 1 - p.team).x, tx0 = o ? o.x + o.vx * 0.05 : b.x, ty0 = o ? o.y + o.vy * 0.05 : b.y;      // aim where they are about to be, not where they were
     const dx = gx - tx0, dy = GCY - ty0, dl = hyp(dx, dy) || 1;
     const L = shotLine(G, p);
     if (L) {      // a shot is on its way: get onto its path
@@ -824,7 +855,7 @@
       if (p.bufKey && (p.bufT -= dt) <= 0) p.bufKey = null;
     }
     if (p.state === 'free') {
-      if (p.bufSkill && b.owner === p && p.skillCd <= 0 && !p.charge && (!G.drill || G.drill.dribble)) startSkill(G, p, inp, mx, my, hasIn, p.bufSkill.mask);
+      if (p.bufSkill && b.owner === p && p.skillCd <= 0 && !p.charge && (!G.drill || G.drill.dribble) && !(G.tm && G.tm.set)) startSkill(G, p, inp, mx, my, hasIn, p.bufSkill.mask);
       else if (inp.focus && b.owner !== p && (autoBlock(G, p, inp) || autoTackle(G, p, inp))) { /* slid in to block the shot, or lunged at a dribbler who got past */ }
       else if (inp.shoulder && !p.prev.shoulder && p.shCd <= 0 && !G.drill) startShoulder(G, p, inp, mx, my, hasIn);
       else if (b.owner !== p && ((inp.tackle && !p.prev.tackle) || (inp.slide && !p.prev.slide))) {
@@ -874,6 +905,7 @@
         maxV *= 0.8 - 0.55 * f;
       }
       if (G.drill && owner && !G.drill.dribble) maxV = 0;       // drills are taken from the spot: you aim, you don't dribble
+      if (G.tm && G.tm.set && G.tm.set.p === p) maxV = 0;      // team match: a set piece is played from the spot
       // a dribbler with a focused defender close by cannot burst away: the sprint and the skill-move boost are dampened
       const hemmed = owner && G.players.some((d) => d.team !== p.team && d.wasFocus > 0.3 && hyp(d.x - p.x, d.y - p.y) < 130);
       if (hemmed) {
@@ -947,13 +979,25 @@
     const oy = p.y;
     p.x += p.vx * dt; p.y += p.vy * dt;
     { const v = hyp(p.vx, p.vy), st = v * dt; p.animDist += st; p.runPh += (st / (C.STRIDE * ms.stride * (1 + 0.3 * clamp(v / p.top, 0, 1)))) * Math.PI * 2; }      // stride phase: feet and ball touches share it
-    p.x = clamp(p.x, PXMIN, FW + 18); p.y = clamp(p.y, -18, FH + 18);
-    if (p.x > FW - 5 && p.y > GY0 - 10 && p.y < GY1 + 10) {   // the goal is solid: slide along it
-      if (oy <= GY0 - 10) p.y = GY0 - 10; else if (oy >= GY1 + 10) p.y = GY1 + 10; else p.x = FW - 5;
+    if (G.tm) tmBounds(G, p, oy);
+    else {
+      p.x = clamp(p.x, PXMIN, FW + 18); p.y = clamp(p.y, -18, FH + 18);
+      if (p.x > FW - 5 && p.y > GY0 - 10 && p.y < GY1 + 10) {   // the goal is solid: slide along it
+        if (oy <= GY0 - 10) p.y = GY0 - 10; else if (oy >= GY1 + 10) p.y = GY1 + 10; else p.x = FW - 5;
+      }
     }
     p.prev = snapPrev(raw);      // the raw keys: a key held through a change of role is not a fresh press
   }
 
+  // Team match: just off the pitch at most, and both goals are solid.
+  function tmBounds(G, p, oy) {
+    const L = G.tm.L;
+    p.x = clamp(p.x, -18, L + 18); p.y = clamp(p.y, -18, FH + 18);
+    if (p.y > GY0 - 10 && p.y < GY1 + 10) {
+      if (p.x > L - 5) { if (oy <= GY0 - 10) p.y = GY0 - 10; else if (oy >= GY1 + 10) p.y = GY1 + 10; else p.x = L - 5; }
+      else if (p.x < 5) { if (oy <= GY0 - 10) p.y = GY0 - 10; else if (oy >= GY1 + 10) p.y = GY1 + 10; else p.x = 5; }
+    }
+  }
   function collideBodies(G) {
     const P = G.players, b = G.ball;
     for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
@@ -1152,7 +1196,7 @@
     if (b.shot && speed < 120 && b.z < 2) b.shot = null;
 
     if (b.inNet !== null) {       // settled in the back of the net
-      const s = b.inNet === 0 ? -1 : 1, edge = b.inNet === 0 ? 0 : FW;
+      const s = b.inNet === 0 ? -1 : 1, edge = b.inNet === 0 ? 0 : RX(G);
       const back = edge + s * (GD - BR);
       if ((b.x - back) * s > 0) { b.x = back; b.vx *= -0.15; }
       if (b.y < GY0 + BR) { b.y = GY0 + BR; b.vy *= -0.2; }
@@ -1169,7 +1213,7 @@
         if (d < 8 && d > 0.01) { b.x = p.x + (dx / d) * 8; b.y = p.y + (dy / d) * 8; }
         continue;
       }
-      if (b.z >= BODY.bodyZ * height(p) || d >= PR + BR - 1 || throwSafe(b)) continue;
+      if (b.z >= BODY.bodyZ * height(p) || d >= PR + BR - 1 || throwSafe(G, b)) continue;
       if ((b.pass === p && b.ptT > 0) || (p === b.lastKicker && b.kickT < 0.25)) continue;
       const nx = d > 0.01 ? dx / d : 1, ny = d > 0.01 ? dy / d : 0;
       b.x = p.x + nx * (PR + BR - 1); b.y = p.y + ny * (PR + BR - 1);
@@ -1184,7 +1228,7 @@
     }
 
     // possession
-    if (live && b.z < 22 && !throwSafe(b)) {
+    if (live && b.z < 22 && !throwSafe(G, b)) {
       if (!b.owner) {
         let best = null, bd = 1e9;
         for (const p of G.players) {
@@ -1221,11 +1265,12 @@
     }
 
     // goal frame
-    if (b.z < FRAME.barZ + BR + FRAME.r) {      // the goal frame: two posts and the bar, round tubes of radius FRAME.r (3D capsules)
+    if (!G.tm && b.z < FRAME.barZ + BR + FRAME.r) {      // the goal frame: two posts and the bar, round tubes of radius FRAME.r (3D capsules)
       hitSeg(G, b, FW, GY0, 0, FW, GY0, FRAME.barZ); hitSeg(G, b, FW, GY1, 0, FW, GY1, FRAME.barZ);
       hitSeg(G, b, FW, GY0, FRAME.barZ, FW, GY1, FRAME.barZ);
     }
     if (G.cust) custBall(G, b);      // custom drill (opt-in): cones and walls
+    if (G.tm) return tmBall(G, b, live);      // team match: two goals, every line is an out
     if (b.x < BR - C.BACK) {      // the back board: full height, so a ball in the air comes back too and cannot be lost over it; soft, never an out
       const e = G.walls ? WALL.e * RL(G).wallE : WALL.board, vn = -b.vx;
       if (G.rules && G.walls && vn > 80) b.wallHit = true;      // street rules: the back wall is a wall too
@@ -1268,22 +1313,23 @@
   // and is turned back at the goal mouth while that team has a pending clear.
   const scorerOf = (G) => { const b = G.ball; return b.shotTeam >= 0 && (b.shot || (b.shotLive && G.t - b.shotT < 3)) ? b.shotTeam : isPlayerTeam(b.lastTouch) ? b.lastTouch : b.shotTeam >= 0 ? b.shotTeam : G.attacker; };
 
-  function goal(G) {
+  function goal(G, tmT) {
     if (G.drill) return drillGoal(G);
     const b = G.ball;
-    const t = G.sand ? 0 : scorerOf(G);      // training arena: only you score
+    const t = tmT !== undefined ? tmT : G.sand ? 0 : scorerOf(G);      // training arena: only you score; team match: the side attacking that net
     if (b.shot && b.shot.type === 'power' && b.shot.team === t) G.stats.powerGoals[t]++;
     G.mustClear = -1;
     // street rules: a goal from outside the box or off a wall is worth more (1 point otherwise, the same as ++)
     const pts = G.rules ? Math.max(1, b.shot && b.shot.out && b.shot.team === t ? RL(G).outBox : 1, b.wallHit ? RL(G).wallGoal : 1) : 1;
     G.score[t] += pts; G.phase = 'goal'; G.phaseT = G.goalDur = G.replay ? C.REPLAY_T : C.GOAL_T; G.concede = 1 - t; G.own = false;
-    b.inNet = 1; b.owner = null; b.shot = null; b.spin = b.tsp = 0;
+    b.inNet = G.tm && t === 1 ? 0 : 1; b.owner = null; b.shot = null; b.spin = b.tsp = 0;
+    if (G.tm) { G.own = b.lastTouch === 1 - t; G.tm.set = null; G.tm.pend = { kind: 'kickoff', team: 1 - t }; G.tm.goalsBy[t]++; }      // the side that conceded kicks off
     for (const p of G.players) { p.charge = null; if (p.state === 'skill') { p.skill = null; setState(p, 'free'); } }
     const kk = b.lastKicker, sc = kk && kk.kind === 'p' && kk.team === t ? kk : G.players.find((p) => p.team === t);
     setState(sc, 'celebrate');
     if (G.score[t] >= G.win || G.sudden) G.winner = t;      // street rules: after the time limit with the score level, the next goal wins
-    G.goals.push(G.rules ? { team: t, time: G.time, own: false, by: sc.idx, pts } : { team: t, time: G.time, own: false, by: sc.idx });
-    ev(G, 'goal', G.rules ? { team: t, own: false, pts } : { team: t, own: false });
+    G.goals.push(G.rules ? { team: t, time: G.time, own: false, by: sc.idx, pts } : { team: t, time: G.time, own: G.own, by: sc.idx });
+    ev(G, 'goal', G.rules ? { team: t, own: false, pts } : { team: t, own: G.own });
   }
 
   // End the rep without a goal. `next` attacks the next rep.
@@ -1323,6 +1369,139 @@
     if (mc < 0) return;
     if (b.lastTouch === mc) { if (!b.shot) { G.stats.clears[mc]++; ev(G, 'clear', { p: b.lastKicker && b.lastKicker.kind === 'p' && b.lastKicker.team === mc ? b.lastKicker : G.players.find((q) => q.team === mc), team: mc }); G.mustClear = -1; G.attacker = mc; } }   // played out of the box, not as a shot
     else if (isPlayerTeam(b.lastTouch)) G.mustClear = -1;      // it left the box off the attacker: nothing to clear
+  }
+
+  // ------------------------------------------------------------ team match (opt-in: G.tm)
+  // Two goals and real restarts. Over a goal line: a goal in the mouth, else a corner (the defenders touched it last) or a goal kick (the keeper
+  // gets the ball). Over a touchline: a kick-in for the other side. A set piece is played from the spot: the taker cannot move or start a skill until
+  // the ball has gone, opponents are held SET_R away, and after SET_MAX seconds the taker plays it to a teammate. Two halves of TM.HALF sim seconds
+  // (opts.team.half); level at full time means sudden death (the next goal wins).
+  const touchTeam = (G) => { const b = G.ball, t = b.lastTouch; return t === 0 || t === 1 ? t : b.lastKicker && b.lastKicker.kind === 'k' ? b.lastKicker.team : b.x < G.tm.L / 2 ? 0 : 1; };
+  function tmBall(G, b, live) {
+    const L = G.tm.L;
+    if (b.z < FRAME.barZ + BR + FRAME.r) for (const gx of [0, L]) {
+      hitSeg(G, b, gx, GY0, 0, gx, GY0, FRAME.barZ); hitSeg(G, b, gx, GY1, 0, gx, GY1, FRAME.barZ);
+      hitSeg(G, b, gx, GY0, FRAME.barZ, gx, GY1, FRAME.barZ);
+    }
+    if (!(b.x === b.x) || !(b.y === b.y)) { b.x = L / 2; b.y = GCY; b.vx = b.vy = b.vz = 0; b.z = 0; }   // NaN guard
+    if (!live) return;
+    if (b.x > L + BR || b.x < -BR) {
+      const right = b.x > L + BR, att = right ? 0 : 1, gx = right ? L : 0;      // att: the side attacking this end
+      if (b.y > GY0 && b.y < GY1 && b.z < FRAME.barZ) return goal(G, att);
+      if (touchTeam(G) === att) return tmOut(G, 'goalkick', 1 - att, gx, GCY);
+      return tmOut(G, 'corner', att, gx, b.y < GCY ? 0 : FH);
+    }
+    if (b.y < -BR || b.y > FH + BR) return tmOut(G, 'throw', 1 - touchTeam(G), clamp(b.x, 24, L - 24), b.y < GCY ? 0 : FH);
+  }
+  function tmOut(G, kind, team, x, y) {
+    const b = G.ball;
+    G.phase = 'out'; G.phaseT = C.OUT_T; G.mustClear = -1; G.next = team;
+    G.outInfo = { kind, team }; G.tm.pend = { kind, team, x, y }; G.tm.set = null;
+    G.tm.outs[kind] = (G.tm.outs[kind] || 0) + 1;
+    b.owner = null; b.shot = null; b.spin = b.tsp = 0;
+    for (const p of G.players) p.charge = null;
+    ev(G, 'out', { kind, team });
+  }
+  // The outfield spot of player p in the team's shape: FORM[slot] in its own half, slid up the pitch with the ball (more when it has the ball).
+  function tmHome(G, p, slot, bx, atk) {
+    const L = G.tm.L, f = TM.FORM[slot % TM.FORM.length], own = p.team ? L : 0, sg = p.team ? -1 : 1;
+    const adv = clamp(sg * (bx - own) / L, 0, 1);      // how far up the pitch the ball is, for this side
+    const fx = f[0] * 0.5 + adv * (atk ? 0.42 : 0.3) - (atk ? 0 : 0.06);
+    return { x: own + sg * clamp(fx, 0.08, 0.95) * L, y: f[1] * FH };
+  }
+  const slotOf = (G, p) => { let i = 0; for (const o of G.players) { if (o === p) return i; if (o.team === p.team) i++; } return 0; };
+  function tmSetup(G, first) {
+    const b = G.ball, T = G.tm, pd = T.pend, L = T.L;
+    resetBall(b);
+    T.set = null; G.mustClear = -1; G.guard = null; G.rep++;
+    for (const p of G.players) { resetPlayer(p); if (first) p.stam = 100; p.exhausted = p.stam < 22 && p.exhausted; }
+    if (pd.kind === 'kickoff') {
+      for (const k of G.keepers) resetKeeper(k, L);
+      for (const p of G.players) {      // everyone back in shape in their own half, out of the centre circle
+        const h = tmHome(G, p, slotOf(G, p), L / 2, false), sg = p.team ? -1 : 1;
+        p.x = h.x; p.y = h.y; p.face = p.team ? Math.PI : 0;
+        if (sg * (p.x - L / 2) > -16) p.x = L / 2 - sg * 16;
+        if (hyp(p.x - L / 2, p.y - GCY) < 190) p.x = L / 2 - sg * Math.sqrt(Math.max(0, 190 * 190 - (p.y - GCY) * (p.y - GCY)));
+      }
+      const K = G.players.filter((p) => p.team === pd.team), kt = K[K.length - 1], sg = pd.team ? -1 : 1;      // the furthest-forward slot kicks off
+      kt.x = L / 2 - sg * 14; kt.y = GCY;
+      b.x = L / 2; b.y = GCY; b.owner = kt;
+    } else if (pd.kind === 'goalkick') {
+      const k = keeperOf(G, pd.team); resetKeeper(k, L);
+      k.x = pd.team ? L - 30 : 30; k.y = GCY; b.x = k.x; b.y = k.y;
+      keeperHold(G, k); k.holdT = 1.2;
+      for (const p of G.players) if (p.team !== pd.team && boxAt(p, pd.team ? L : 0, pd.team ? 1 : -1)) p.x = pd.team ? L - BOXD - 20 : BOXD + 20;      // opponents leave the box
+    } else {      // throw (a kick-in) or corner: the nearest outfield player takes it from the spot
+      let tk = null, bd = 1e12;
+      for (const p of G.players) if (p.team === pd.team) { const d = hyp(p.x - pd.x, p.y - pd.y); if (d < bd) { bd = d; tk = p; } }
+      const x = pd.kind === 'corner' ? (pd.x > 0 ? L - 6 : 6) : pd.x, y = pd.y > 0 ? FH - 6 : 6;
+      tk.x = x - (pd.kind === 'corner' ? Math.sign(x - L / 2) * 10 : 0); tk.y = y + (y > GCY ? 10 : -10);
+      b.x = x; b.y = y; b.owner = tk;
+      tk.face = pd.kind === 'corner' ? Math.atan2(GCY - y, (x > L / 2 ? L - BOXD : BOXD) - x) : Math.atan2(GCY - y, 0);      // facing into the pitch
+      T.set = { p: tk, t: 0, kind: pd.kind };
+    }
+    b.lastTouch = pd.team; G.attacker = pd.team;
+    tmKeepOff(G);
+    if (first) { G.phase = 'countdown'; G.cdTick = 0.6; G.phaseT = 3 * G.cdTick; G.lastCount = 4; }
+    else { G.phase = 'ready'; G.phaseT = pd.kind === 'kickoff' ? 0.6 : 0.35; G.beat = true; }
+    G.msg = null; G.outInfo = null; T.pend = null;
+  }
+  // Opponents of a set piece stand SET_R off the ball.
+  function tmKeepOff(G) {
+    const S = G.tm.set, b = G.ball;
+    if (!S) return;
+    for (const p of G.players) {
+      if (p.team === S.p.team) continue;
+      const dx = p.x - b.x, dy = p.y - b.y, d = hyp(dx, dy);
+      if (d < TM.SET_R) { const ux = d > 1 ? dx / d : G.tm.nets[p.team].s * -1, uy = d > 1 ? dy / d : 0; p.x = clamp(b.x + ux * TM.SET_R, 8, G.tm.L - 8); p.y = clamp(b.y + uy * TM.SET_R, 8, FH - 8); }
+    }
+  }
+  function tmCheck(G, dt) {
+    if (G.phase !== 'play') return;
+    const b = G.ball, T = G.tm;
+    G.mustClear = -1;
+    if (b.owner) G.attacker = b.owner.team; else if (b.holder) G.attacker = b.holder.team;
+    if (T.set) {
+      T.set.t += dt;
+      if (b.owner !== T.set.p) T.set = null;      // played
+      else if (T.set.t > TM.SET_MAX && T.set.p.state === 'free' && !T.set.p.charge) doPass(G, T.set.p, 0, 0, false);      // time is up: it is played to a teammate
+      else tmKeepOff(G);
+    }
+  }
+  function tmClock(G) {
+    const T = G.tm;
+    if (G.sudden || G.time < T.halfLen * T.half) return;
+    if (T.half === 1) {      // half time: the other side kicks off the second half
+      T.half = 2; ev(G, 'halftime');
+      tmOut(G, 'kickoff', 1 - T.first, 0, 0); G.phaseT = 1.6; T.outs.kickoff--;
+      return;
+    }
+    if (G.score[0] !== G.score[1]) { G.winner = G.score[0] > G.score[1] ? 0 : 1; G.phase = 'end'; ev(G, 'final', { team: G.winner }); }
+    else { G.sudden = true; ev(G, 'whistle'); }      // level: golden goal
+  }
+  // The keeper's throw in a team match goes to a teammate in space: the one with the most room, in front of the keeper and in reach.
+  function tmPick(G, k) {
+    let best = null, bc = -1e9;
+    for (const p of G.players) {
+      if (p.team !== k.team || p.state === 'away') continue;
+      const d = hyp(p.x - k.x, p.y - k.y);
+      if (d < 120 || d > 520) continue;
+      let room = 200;
+      for (const o of G.players) if (o.team !== k.team) room = Math.min(room, hyp(o.x - p.x, o.y - p.y));
+      const c = room - d * 0.15 + G.rand() * 30;
+      if (c > bc) { bc = c; best = p; }
+    }
+    return best;
+  }
+  function tmThrowX(G, k, kz) {
+    k.tgt = tmPick(G, k);
+    const sg = k.team ? -1 : 1, gx = k.team ? G.tm.L : 0;
+    if (!k.tgt) return gx + sg * (BOXD + 35 * kz.distDepth + G.rand() * 30 * kz.distDepth);
+    const x = k.tgt.x + k.tgt.vx * 0.3, edge = gx + sg * (BOXD + 20);      // a throw always lands outside the box
+    return sg > 0 ? Math.max(x, edge) : Math.min(x, edge);
+  }
+  function tmThrowY(G, k, kz) {
+    return k.tgt ? clamp(k.tgt.y + k.tgt.vy * 0.3, 40, FH - 40) : clamp(GCY + (G.rand() - 0.5) * 360 * kz.distWide, 100, FH - 100);
   }
 
   // ----------------------------------------------------------------- drills
@@ -1560,7 +1739,7 @@
 
   // The keeper's throw is contested where it lands, not at his feet: until it has left the box (and at least 0.3 s have passed; 1.2 s at most) nobody can
   // take, block, deflect or poke it, and it passes through any body in its path. A thrown ball also cannot be struck first-time until it has bounced or been controlled.
-  const throwSafe = (b) => b.thrown && b.kickT < 1.2 && (b.kickT < 0.3 || inBox(b));
+  const throwSafe = (G, b) => b.thrown && b.kickT < 1.2 && (b.kickT < 0.3 || (G.tm ? boxAt(b, 0, -1) || boxAt(b, G.tm.L, 1) : inBox(b)));
 
   function resetBall(b) {
     b.thrown = b.shotLive = false; b.bncAt = -9;
@@ -1571,6 +1750,7 @@
 
   // The attacker starts on the spot 10 yards outside the box, centred on the goal, with the ball. The defender stands in front.
   function setupRep(G, atk, first) {
+    if (G.tm) return tmSetup(G, first);
     if (G.solo) atk = 0;
     const b = G.ball, def = 1 - atk, As = G.players.filter((p) => p.team === atk), Ds = G.players.filter((p) => p.team === def);
     const A = As[G.rep % As.length], D = Ds[0];       // with two a side, the ball carrier alternates
@@ -1682,8 +1862,8 @@
     return { kind: 'k', team, def, a: def.a, x: 0, y: GCY, vx: 0, vy: 0, face: team ? Math.PI : 0, state: 'set', stT: 0, stDur: 0,
       cd: 0, smCd: 0, reactT: 0, seen: -1, antic: 0, stepT: 0, stepY: 0, diveT: 0, chip: false, diveDir: 1, holdT: 0, animDist: 0, rush: 0, rushCd: 1.5, slideCd: 0, slideHit: false };
   }
-  function resetKeeper(k) {
-    k.x = k.team ? FW - 16 : 16; k.y = GCY; k.vx = k.vy = 0; k.state = 'set'; k.stT = 0; k.cd = 0; k.smCd = 0;
+  function resetKeeper(k, rx) {
+    k.x = k.team ? (rx || FW) - 16 : 16; k.y = GCY; k.vx = k.vy = 0; k.state = 'set'; k.stT = 0; k.cd = 0; k.smCd = 0;
     k.chip = false; k.seen = -1; k.antic = 0; k.stepT = 0; k.face = k.team ? Math.PI : 0;
     k.rush = 0; k.rushCd = 1.5; k.slideCd = 0; k.slideHit = false; k.high = false;
   }
@@ -1697,11 +1877,11 @@
   // The keeper throws the ball out of the box, to a random spot in front of it, for either player to win.
   function distribute(G, k) {
     const b = G.ball, kz = ks(k);
-    b.x = k.x - 16; b.y = k.y;
+    b.x = k.x - 16 * (k.team === 0 && G.tm ? -1 : 1); b.y = k.y;
     // aim away from anyone standing in the first 110 px of the path (the throw passes through them anyway; this keeps it from landing on them)
     let tx = 0, ty = 0, bestC = -1;
     for (let i = 0; i < 4 && bestC < 50; i++) {
-      const cx = FW - BOXD - 35 * kz.distDepth - G.rand() * 30 * kz.distDepth, cy = clamp(GCY + (G.rand() - 0.5) * 360 * kz.distWide, 100, FH - 100);
+      const cx = G.tm ? tmThrowX(G, k, kz) : FW - BOXD - 35 * kz.distDepth - G.rand() * 30 * kz.distDepth, cy = G.tm ? tmThrowY(G, k, kz) : clamp(GCY + (G.rand() - 0.5) * 360 * kz.distWide, 100, FH - 100);
       const ux = cx - b.x, uy = cy - b.y, ul = hyp(ux, uy) || 1;
       let clr = 999;
       for (const p of G.players) {
@@ -1770,7 +1950,7 @@
   }
 
   function updateKeeper(G, k, dt) {
-    const b = G.ball, a = k.a, left = k.team === 0, gx = left ? 0 : FW, sg = left ? 1 : -1, kz = ks(k);
+    const b = G.ball, a = k.a, left = k.team === 0, gx = left ? 0 : RX(G), sg = left ? 1 : -1, kz = ks(k);
     const live = G.phase === 'play';
     k.stT += dt; k.cd = Math.max(0, k.cd - dt); k.smCd = Math.max(0, k.smCd - dt);
     if (G.drill) { k.slideCd = 99; k.rushCd = 99; }       // drill keepers stay on their line
@@ -1797,7 +1977,7 @@
       }
       const f = Math.exp(-2.4 * dt);
       k.vx *= f; k.vy *= f;
-      k.x = clamp(k.x + k.vx * dt, FW - BOXD + 10, FW - 6); k.y = clamp(k.y + k.vy * dt, BOXY0 + 10, BOXY1 - 10);
+      k.x = left ? clamp(k.x + k.vx * dt, 6, BOXD - 10) : clamp(k.x + k.vx * dt, gx - BOXD + 10, gx - 6); k.y = clamp(k.y + k.vy * dt, BOXY0 + 10, BOXY1 - 10);
       const o = b.owner;
       if (live && !k.slideHit && k.stT > 0.04 && !b.holder && b.z < 30 && hyp(b.x - k.x, b.y - k.y) < 36) {
         k.slideHit = true;
@@ -1827,7 +2007,7 @@
     }
     if (k.human) return humanKeeper(G, k, dt);
     // reading the wind-up: a charged shot gives the keeper a head start, a snap shot does not
-    const windup = live && G.players.some((p) => p.charge && sg * (p.x - gx) < 430);
+    const windup = live && G.players.some((p) => p.charge && sg * (p.x - gx) < 430 && (!G.tm || p.team !== k.team));
     k.antic = windup ? Math.min(C.K_ANTIC * kz.antic, k.antic + dt * 0.3) : Math.max(0, k.antic - dt * 0.25);
     k.stepT = Math.max(0, k.stepT - dt);
     const threat = live && !b.owner && !b.holder && b.vx * sg < -140;
@@ -1880,7 +2060,7 @@
     if (live && k.state === 'set' && b.owner && !b.holder) {      // close to the dribbler: slide in, or rush out at them
       const dk = hyp(b.x - k.x, b.y - k.y);
       // no sliding in if the other player is standing between the dribbler and the goal
-      const o = b.owner, gdx = FW - o.x, gdy = GCY - o.y, gl2 = gdx * gdx + gdy * gdy || 1;
+      const o = b.owner, gdx = gx - o.x, gdy = GCY - o.y, gl2 = gdx * gdx + gdy * gdy || 1;
       const blocked = G.players.some((rv) => {
         if (rv.team === o.team) return false;
         const tp = clamp(((rv.x - o.x) * gdx + (rv.y - o.y) * gdy) / gl2, 0, 1);
@@ -1893,9 +2073,9 @@
         ev(G, 'lunge', { p: k, slide: true });
         return;
       }
-      if (k.rush <= 0 && k.rushCd <= 0 && inBox(b) && dk > 70 && dk < 240 * kz.rushR && G.rand() < dt * 0.6 * (0.4 + q(a.ooo)) * kz.rushP) { k.rush = 1.1; k.rushCd = 3.5 * kz.rushCd; }
+      if (k.rush <= 0 && k.rushCd <= 0 && (G.tm ? boxAt(b, gx, -sg) : inBox(b)) && dk > 70 && dk < 240 * kz.rushR && G.rand() < dt * 0.6 * (0.4 + q(a.ooo)) * kz.rushP) { k.rush = 1.1; k.rushCd = 3.5 * kz.rushCd; }
     }
-    if (!live || !b.owner || !inBox(b)) k.rush = 0;
+    if (!live || !b.owner || !(G.tm ? boxAt(b, gx, -sg) : inBox(b))) k.rush = 0;
     k.rush = Math.max(0, k.rush - dt);
     let tx, ty, spd = (150 + 70 * q(a.pos)) * kz.lineSpd;
     if (k.rush > 0) { tx = b.x; ty = b.y; spd = 190; }                    // goalkeeper rush
@@ -1922,7 +2102,7 @@
       k.vx = (mx / md) * st / dt; k.vy = (my / md) * st / dt;
       k.x += (mx / md) * st; k.y += (my / md) * st; k.animDist += st;
     } else k.vx = k.vy = 0;
-    k.x = left ? clamp(k.x, 6, BOXD - 10) : clamp(k.x, FW - BOXD + 10, FW - 6);
+    k.x = left ? clamp(k.x, 6, BOXD - 10) : clamp(k.x, gx - BOXD + 10, gx - 6);
     k.y = clamp(k.y, BOXY0 + 10, BOXY1 - 10);
     k.face = Math.atan2(b.y - k.y, b.x - k.x);
     if (live) keeperBall(G, k);
@@ -1930,6 +2110,11 @@
 
   // -------------------------------------------------------------------- game
   function create(opts) {
+    if (opts.team && !opts.drill && !opts.solo) {      // team match: home[i] and away[i] become players 2i and 2i+1 (team = idx % 2, as in 2v2)
+      const H = opts.team.home || [], A = opts.team.away || [], R = [];
+      for (let i = 0; i < Math.max(H.length, A.length); i++) { if (H[i]) R.push(H[i]); if (A[i]) R.push(A[i]); }
+      opts = Object.assign({}, opts, { roster: R, rules: null, sand: null });
+    } else if (opts.team) opts = Object.assign({}, opts, { team: null });
     const G = {
       rs: (opts.seed || ((Math.random() * 1e9) | 0)) >>> 0,
       t: 0, time: 0, phase: 'countdown', phaseT: 3, cdTick: 1, lastCount: 4, score: [0, 0], events: [],
@@ -1958,6 +2143,14 @@
       for (const p of G.players) { p.top *= R.top; p.jog = p.top * JOG; }
     }
     G.gauss = () => { let u = 0; for (let i = 0; i < 4; i++) u += G.rand(); return (u - 2) * 1.732; };
+    if (opts.team) {
+      const L = TM.L, hl = Number(opts.team.half);
+      G.tm = { L, nets: [{ x: L, s: 1 }, { x: 0, s: -1 }], half: 1, halfLen: hl > 0 && hl < 3600 ? hl : TM.HALF, first: G.attacker, pend: { kind: 'kickoff', team: G.attacker }, set: null, outs: {}, goalsBy: [0, 0] };
+      G.keepers = [makeKeeper(0, nerfKeeper((opts.keepers || ISO.KEEPERS)[0], opts.keeperNerf || 0)), G.keeper];
+      G.win = 1e9; G.walls = false;
+      for (const p of G.players) p.dir = p.team ? -1 : 1;
+      G.ball.x = L / 2;
+    }
     setupRep(G, G.attacker, true);
     return G;
   }
@@ -1990,7 +2183,8 @@
     if (G.cust) custPlayer(G);      // custom drill: cones and walls stop the player
     for (const k of G.keepers) if (!(G.sand && G.sand.keeper === 'none')) updateKeeper(G, k, dt);
     collideBodies(G);
-    for (const p of G.players) {      // nobody ends up inside a goal, even when shoved
+    if (G.tm) for (const p of G.players) tmBounds(G, p, p.y);      // team match: both goals are solid
+    else for (const p of G.players) {      // nobody ends up inside a goal, even when shoved
       if (p.x < PXMIN && p.state !== 'away') p.x = PXMIN;      // nor behind the back board
       if (p.x > FW - 5 && p.y > GY0 - 10 && p.y < GY1 + 10) {
         const ex = p.x - (FW - 5), ey = Math.min(p.y - (GY0 - 10), GY1 + 10 - p.y);
@@ -1999,10 +2193,11 @@
     }
     updateBall(G, dt);
     for (const p of G.players) if (G.ball.owner !== p) p.close = p.shield = false;      // lost the ball this step: no stale stance
-    if (G.drill) drillStep(G, dt); else if (G.sand) sandStep(G, dt); else drillCheck(G);
+    if (G.drill) drillStep(G, dt); else if (G.sand) sandStep(G, dt); else if (G.tm) tmCheck(G, dt); else drillCheck(G);
     if (live) {
       G.time += dt;
       if (G.ball.owner) G.stats.poss[G.ball.owner.team] += dt;
+      if (G.tm && G.phase === 'play') tmClock(G);
       if (G.limit > 0 && G.time >= G.limit && G.phase === 'play' && !G.sudden) {      // street rules: the clock ran out: the leader wins; level means sudden death
         if (G.score[0] !== G.score[1]) { G.winner = G.score[0] > G.score[1] ? 0 : 1; G.phase = 'end'; ev(G, 'final', { team: G.winner }); }
         else { G.sudden = true; ev(G, 'whistle'); }
@@ -2022,5 +2217,5 @@
     }
   }
 
-  ISO.Game = { turfs: Object.keys(PHYS.SURF), resolveStrike, create, step, SKILLS: SK, pickSkill, ZERO, CHORD, CHORD_SPRINT };
+  ISO.Game = { TM, net, turfs: Object.keys(PHYS.SURF), resolveStrike, create, step, SKILLS: SK, pickSkill, ZERO, CHORD, CHORD_SPRINT };
 })();

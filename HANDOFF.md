@@ -1,5 +1,12 @@
 # Codex handoff
 
+## 5v5 team matches, step 1 of 5 (engine + CPU, headless)
+
+- Plan: 1 engine (this), 2 rules polish (fouls, offside later), 3 human control + player switching, 4 2D view + Quick Match entry + squad picker, 5 3D view (second goal, 60 m pitch, broadcast camera, 10 rigs).
+- New: `js/team-ai.js` (loaded in index.html, unused by the UI yet), `tools/team-test.js` (CI). `js/game.js`: `TM`, `net()`, `RX()`, `boxAt()`, `keeperOf()`, the `tm*` section before the drills, and guarded hooks in shoot / resolveStrike / handleCharge (`mayShoot`) / doPass (`passTarget`) / shotLine / autoTackle / focusSteer / updatePlayer bounds / updateBall / goal / keeper. Default sim byte-identical (`check.js 60`, `sim.js 40 normal`).
+- CPU difficulty (TeamAI.DIFFS) was tuned headless: the 1v1 brain's tackle and skill rates lose in 5v5 (a beaten presser leaves space). Over 40 matches a side: hard beats easy 33-7, hard beats normal 27-13, normal beats easy 26-14; about 3.4 goals in a 2 x 108 s match.
+- Not done: no renderer knows about `G.tm` (2D and 3D still draw the drill area), human control, fouls / cards, offside, lofted passes and crosses, online.
+
 Last updated at the end of the Phase 0 session that did 0.2 (animation, part), 0.5 (CI) and 0.6 (docs). Nothing is committed or pushed by that session.
 
 ## Phase 4 session 2 (4.3 training arena sandbox, 4.4 custom drill creator)

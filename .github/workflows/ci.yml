@@ -38,6 +38,7 @@ jobs:
           node tools/settings-test.js
           node tools/drill-test.js
           node tools/tutorial-test.js
+          node tools/team-test.js 12
       - name: Server tests
         run: |
           npm ci --prefix server
