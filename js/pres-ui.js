@@ -44,9 +44,9 @@
     const G = App.G;
     return P.intro({
       mode: App.mode, defs: [App.matchDefs[0], App.matchDefs[1]], win: G.win, rules: G.rules || App.matchRules,
-      weather: G.weather, turf: G.turf, mapName: ISO.mapById(App.mapTmp ? 'fs_roof' : PF.data.map).name,
+      weather: G.weather, turf: G.turf, mapName: ISO.mapById(App.mapTmp || PF.data.map).name,
       cupName: App.cupInfo && ISO.Cup.cupById(App.cupInfo.id) ? ISO.Cup.cupById(App.cupInfo.id).name : '', round: App.cupInfo && ISO.Cup.ROUND_NAMES ? ISO.Cup.ROUND_NAMES[App.cupInfo.round] : '', careerLine,
-      persOf: (d) => (App.matchPers && d === App.matchDefs[1] ? App.matchPers.name : ISO.AI && ISO.AI.profileOf ? ISO.AI.profileOf(d).name : null),
+      persOf: (d) => (App.matchPers && d === App.matchDefs[1] ? App.matchPers.name : App.mode === 'cpu' && d === App.matchDefs[1] && App.cpuStyle && App.cpuStyle !== 'auto' && ISO.AI.ARCH[App.cpuStyle] ? ISO.AI.ARCH[App.cpuStyle].name : ISO.AI && ISO.AI.profileOf ? ISO.AI.profileOf(d).name : null),
       celebName: (d) => { const st = ISO.styleOf(d); const c = ISO.celebById ? ISO.celebById(st.celeb) : null; return c && c.name ? c.name : st.celeb; },
     });
   }

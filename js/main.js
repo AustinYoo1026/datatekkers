@@ -76,7 +76,7 @@
   // (a look only: nothing is bought or changed in the profile), and the equipped map comes back as soon as you leave the match.
   function streetLook() {
     const own = ISO.Profile.data.map, want = App.matchRules && !ISO.mapById(own).walls ? 'fs_roof' : own;
-    R.setMap(want); App.mapTmp = want !== own;
+    R.setMap(want); App.mapTmp = want !== own ? want : false;
   }
   function startDemo() {
     const P = ISO.PLAYERS, a = P[(Math.random() * P.length) | 0];
@@ -160,7 +160,7 @@
     App.V.teams = [teamName(0), teamName(1)];
     $('pRestart').classList.add('hidden'); $('pQuit').textContent = T('btn.leave_match'); $('pQuitMenu').classList.add('hidden');
     { const st = App.onSettings, own = ISO.Profile.data.map, want = st.map ? (st.rules && !ISO.mapById(st.map).walls ? 'fs_roof' : st.map) : (st.rules && !ISO.mapById(own).walls ? 'fs_roof' : own);      // a look only, like streetLook: nothing is bought
-      R.setMap(want); App.mapTmp = want !== own; }
+      R.setMap(want); App.mapTmp = want !== own ? want : false; }
     beginMatch(false);
   };
 
