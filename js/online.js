@@ -42,8 +42,8 @@
     };
     sock.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onMessage(m); };
     sock.onclose = () => {
+      if (ws !== sock) return;      // a socket that was already replaced (closing slowly while its successor connects) must not stop the new one's pings or its connecting flag
       clearInterval(pingTimer); connecting = false;
-      if (ws !== sock) return;
       ws = null; const wasIn = lobby || App.mode === 'online' && App.screen === 'match' || App.screen === 'end';
       lobby = null; queued = false; qinfo = null; pingMs = null; pred = null;
       if (wasIn && App.mode === 'online' && !App.demo) { App.toast('DISCONNECTED', 'Lost connection to the server', '#f1735f'); App.show('online'); }
@@ -59,8 +59,9 @@
     else if (m.t === 'error') { queued = false; App.toast('ONLINE', m.msg, '#f1735f'); render(); }
     else if (m.t === 'out') { lobby = null; queued = false; render(); }
     else if (m.t === 'start') {
+      if (!lobby) return;      // we already left (the server started the match before it read our leave): never seat ourselves as player 0
       rematching = false;
-      const me = lobby ? lobby.you : 0;
+      const me = lobby.you;
       App.startOnline(m.picks, m.names, m.kickoff, me, m.settings);
       // the sim revision: a server on another sim would make this client predict wrongly, so say so instead of silently drifting
       if (m.rev !== undefined && m.rev !== ISO.SIM_REV) App.toast('VERSION MISMATCH', 'This game (' + ISO.SIM_REV + ') and the server (' + m.rev + ') run different match code. Refresh the page; until then the match may look jumpy.', '#f1735f');

@@ -24,7 +24,8 @@ let FREE = null;
 const FREE_MOVES = () => FREE || (FREE = Object.keys(ISO.Game.SKILLS).filter((id) => !(ISO.MOVE_COST[id] > 0)));
 function sanitizeMoves(list) {          // a client that sends nothing valid gets only the free moves, never all of them
   if (!Array.isArray(list)) return new Set(FREE_MOVES());
-  return new Set(list.filter((id) => typeof id === 'string' && ISO.Game.SKILLS[id]).concat(FREE_MOVES()));
+  return new Set(list.filter((id) => typeof id === 'string' && Object.prototype.hasOwnProperty.call(ISO.Game.SKILLS, id))      // own keys only: 'constructor' / 'toString' are not moves, and the list is relayed to every client
+    .concat(FREE_MOVES()));
 }
 const sanitizeSettings = ISO.Net.sanitizeSettings, settingsOpts = ISO.Net.settingsOpts;      // room settings: allow-lists live in js/net.js so the clients apply exactly the same
 module.exports = { sanitizeSettings, settingsOpts, cleanName, validatePick, sanitizePick, sanitizeMoves, FREE_MOVES, BAD_PLAYER };
