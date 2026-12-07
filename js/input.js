@@ -62,8 +62,8 @@
   window.addEventListener('keydown', (e) => {
     lastDownT = e.timeStamp;
     if (capture && GAME_KEYS.has(e.code) && !e.metaKey) e.preventDefault();
-    if (e.repeat) return;
-    held.add(e.code); latched.add(e.code);
+    held.add(e.code);      // (an auto-repeat still re-asserts a held key: a pause or blur cleared it while the finger stayed down)
+    if (!e.repeat) latched.add(e.code);
   });
   window.addEventListener('keyup', (e) => held.delete(e.code));
   // mouse: the cursor aims, left button shoots, right button is the power shot (only while a match is on screen)
