@@ -92,6 +92,7 @@ setTimeout(() => { console.error('FAIL timeout'); for (const s of servers) s.kil
   const mv = V.sanitizeMoves(['nope', 7, null]);
   check(mv instanceof Set && [...V.FREE_MOVES()].every((m) => mv.has(m)) && !mv.has('nope'), 'sanitizeMoves drops junk, keeps the free moves');
   check(V.sanitizeMoves('x').size === V.FREE_MOVES().length, 'non-array moves -> free moves only');
+  check(V.sanitizeMoves(['constructor', '__proto__', 'toString', 'hasOwnProperty']).size === V.FREE_MOVES().length, 'sanitizeMoves ignores Object.prototype names (not moves)');
   check(V.cleanName('<b>Al</b>   ') === 'bAlb' && V.cleanName('') === 'Player' && V.cleanName('x'.repeat(40)).length === 14, 'cleanName');
   const si = ISO.Net.sanitizeInput({ mx: 5, my: NaN, ax: 1e308, ay: -1e308 });
   check(si.mx === 1 && si.my === 0 && si.ax === 1e6 && si.ay === -1e6, 'sanitizeInput clamps mx/my and ax/ay');

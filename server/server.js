@@ -106,7 +106,9 @@ class Room {
     if (this.state === 'match' || this.size < 4) return;
     const from = this.seats.indexOf(seat);
     for (let i = 1 - (from % 2); i < this.size; i += 2) if (!this.seats[i]) {
-      this.seats[from] = null; this.seats[i] = seat; seat.team = i; this.sync(); return;
+      this.seats[from] = null; this.seats[i] = seat; seat.team = i;
+      this.rematch[i] = this.rematch[from]; this.rematch[from] = false;      // after a match the rematch vote belongs to the person, not the seat number
+      this.sync(); if (this.state === 'over') this.broadcast({ t: 'rematch', who: this.rematch }); return;
     }
   }
   start() {
