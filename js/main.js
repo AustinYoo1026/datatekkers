@@ -573,6 +573,7 @@
     else if (App.screen === 'select' && App.selStep === 'set') { App.selStep = 'players'; renderSelect(); }
     else if (App.screen !== 'menu' && MENU_SCREENS.includes(App.screen) && $('opening').classList.contains('hidden')) show(App.screen === 'select' ? (App.mode === 'drill' ? 'drills' : App.mode === 'online' ? 'online' : 'play') : App.screen === 'career' || App.screen === 'cup' || App.screen === 'drills' || App.screen === 'online' || App.screen === 'tutorial' ? 'play' : 'menu');
   });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && App.screen === 'match' && !App.paused && App.mode !== 'online' && App.G.phase !== 'end') setPaused(true); });
   window.addEventListener('blur', () => { if (App.screen === 'match' && !App.paused && App.mode !== 'online' && App.G.phase !== 'end') setPaused(true); });
 
   // ------------------------------------------------------------- loop
