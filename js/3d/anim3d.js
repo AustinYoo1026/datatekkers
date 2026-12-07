@@ -33,7 +33,7 @@
   const KS = (R3D.K && R3D.K.S) || 0.05, BALL_R = (R3D.K && R3D.K.ballR) || 0.11;
   const STRIDE_M = ((ISO.C && ISO.C.STRIDE) || 44) * KS;    // metres per full stride (two steps) of the sim's runPh at a standstill
   const STANCE = new Float32Array(2);                       // left / right foot planted, of the actor updated last
-  const SID = { free: 0, skill: 1, tackle: 2, recover: 3, slide: 4, down: 5, stumble: 6, ankle: 7, celebrate: 8, shoulder: 9, away: 10, set: 11, dive: 12, ground: 13, hold: 14 };
+  const SID = { free: 0, skill: 1, tackle: 2, recover: 3, slide: 4, down: 5, stumble: 6, ankle: 7, celebrate: 8, shoulder: 9, away: 10, set: 11, dive: 12, ground: 13, hold: 14, hdive: 15 };
   let SEED = 0;
   const JOCK_STEP = 0.4;      // how much shorter the steps of a jockeying / focused defender are
   const SIDE_Z = 0.45;

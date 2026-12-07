@@ -134,8 +134,9 @@
     if (ring) { scene.remove(ring); ring.geometry.dispose(); ring.material.dispose(); ring = null; }
     for (const r of rings) { scene.remove(r); r.material.dispose(); }
     rings = []; if (ringGeo) { ringGeo.dispose(); ringGeo = null; }
-    if (sun) { scene.remove(sun, sun.target); sun = null; }
+    if (sun) { scene.remove(sun, sun.target); if (sun.dispose) sun.dispose(); sun = null; }      // (dispose frees the shadow map's render target)
     if (hemi) { scene.remove(hemi); hemi = null; }
+    scene.fog = null; scene.background = null;      // the next stadium sets its own; a stand-in one has neither, so nothing of the last map may linger
     clearRain();
     if (custGroup) { scene.remove(custGroup); custGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); custGroup = null; }
   }
@@ -150,7 +151,7 @@
     gp(-K.goalW / 2); gp(K.goalW / 2);
     const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, K.goalW, 8), mat); bar.rotation.z = Math.PI / 2; bar.position.set(0, K.goalH, 0); g.add(bar);
     scene.background = new THREE.Color(theme.bg || '#0c1016');
-    return { group: g, update() {}, netHit() {}, setTargets() {}, sun: null, dispose() {} };
+    return { group: g, update() {}, netHit() {}, setTargets() {}, sun: null, dispose() { g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); } };
   }
   function fallbackPlayer(spec) {
     const g = new THREE.Group(), col = new THREE.Color((spec.kit && spec.kit.a) || '#fff');
@@ -158,12 +159,12 @@
     body.position.y = 0.9; body.castShadow = true; g.add(body);
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), new THREE.MeshStandardMaterial({ color: (spec.def.look && spec.def.look.skin) || '#e8bd95' }));
     head.position.y = 1.7; g.add(head);
-    return { group: g, bones: {}, dispose() {} };
+    return { group: g, bones: {}, dispose() { g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); } };
   }
   function fallbackBall() {
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(K.ballR, 20, 14), new THREE.MeshStandardMaterial({ color: '#fff', roughness: 0.5 }));
     mesh.castShadow = true;
-    return { mesh, shadow: null, update(vf) { const b = vf.ball; mesh.position.set(b.x, b.y + K.ballR, b.z); }, onEvent() {}, reset() {} };
+    return { mesh, shadow: null, update(vf) { const b = vf.ball; mesh.position.set(b.x, b.y + K.ballR, b.z); }, onEvent() {}, reset() {}, dispose() { mesh.geometry.dispose(); mesh.material.dispose(); } };
   }
 
   // the home (team 0) kit colours for the flags and the banner of the stands
@@ -220,6 +221,7 @@
     if (G.weather === 'rain') guard('rain', () => { applyRainLook(); makeRain(); });
     if (R3D.CamRig && stadium) camera.setLimits(R3D.CamRig.limits(stadium.colliders, stadium.kind, K));
     camSig = ''; fx.reset(); camera.reset(); R3D.Adapter.reset(G); lastBall = null;
+    applyTier();        // the new sun's shadow map is built at the full size and shadows are on: bring them to the tier the renderer is on
     built = true;       // only once everything above succeeded
   }
 
