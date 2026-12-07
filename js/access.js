@@ -14,6 +14,12 @@
     if (!S || typeof S !== 'object') return S;
     S.uiScale = Math.round(num(S.uiScale, 1, 0.85, 1.3) * 100) / 100;
     if (!Object.prototype.hasOwnProperty.call(PALETTES, S.palette)) S.palette = 'default';
+    S.volume = num(S.volume, 0.8, 0, 1); S.camZoom = num(S.camZoom, 1, 0.8, 1.3); S.camSens = num(S.camSens, 1, 0.5, 1.5); S.camShake = num(S.camShake, 1, 0, 1);      // slider ranges (a corrupt or imported value never reaches audio / camera)
+    if (S.keys !== null && S.keys !== undefined) {      // key bindings: { action: [key, key] } of strings, else dropped (input.js slices every entry on boot)
+      const K = {};
+      if (S.keys && typeof S.keys === 'object' && !Array.isArray(S.keys)) for (const a of Object.keys(S.keys)) { const v = S.keys[a]; if (Array.isArray(v) && v.length <= 2 && v.every((x) => x === null || (typeof x === 'string' && x.length <= 40))) K[a] = v.slice(); }
+      S.keys = Object.keys(K).length ? K : null;
+    }
     S.hcHud = S.hcHud === true;
     S.motion = S.motion === true || S.motion === false ? S.motion : null;
     for (const k of ['flash', 'hudLabels', 'hudFxText', 'hudStam']) S[k] = S[k] !== false;

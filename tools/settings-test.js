@@ -44,6 +44,21 @@ for (const id of Object.keys(IN.PRESETS)) {
   for (const code of Object.keys(seen)) { const l = seen[code].map((x) => x[0]); for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) ok(!IN.clash(l[i], l[j]), id + ': ' + code + ' is bound to both ' + l[i] + ' and ' + l[j]); }
   for (const [a] of IN.ACTIONS) ok(B[a].some(Boolean), id + ': ' + a + ' is unbound');
 }
+// corrupt saves: wrong-typed top-level values never throw in load(); bad key bindings and volumes are cleaned
+{
+  const base = JSON.parse(JSON.stringify(load().data));
+  for (const [k, v] of [['owned', null], ['moves', 'x'], ['maps', {}], ['stats', 5], ['settings', null], ['career', 'x'], ['credits', 'abc'], ['career.attr', null], ['career.kit', {}], ['settings.admin', 1]]) {
+    const c = JSON.parse(JSON.stringify(base)), ks = k.split('.'); let o = c; for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]]; o[ks[ks.length - 1]] = v;
+    store[KEY] = JSON.stringify(c); let L = null;
+    try { L = load(); } catch (e) { ok(false, 'load() throws on corrupt ' + k + ': ' + e.message); continue; }
+    ok(Number.isFinite(L.data.credits) && Array.isArray(L.data.owned) && L.data.career && typeof L.data.career.attr.pac === 'number', 'corrupt ' + k + ' is repaired');
+  }
+  store[KEY] = '[1,2]'; ok(load().data.owned.length > 0, 'a JSON array is not a profile');
+  const K = ISO.Access.clean({ keys: { shoot: 5, chip: ['KeyQ', null], pass: 'x', up: [1] }, volume: 1e9, camZoom: -4 });
+  ok(JSON.stringify(K.keys) === '{"chip":["KeyQ",null]}' && K.volume === 1 && K.camZoom === 0.8, 'Access.clean drops malformed bindings and clamps volume / camera');
+  ok(ISO.Access.clean({ keys: 7 }).keys === null, 'non-object keys become null');
+  store[KEY] = JSON.stringify(base); load();
+}
 IN.setBindings(null);
 ok(IN.get('solo', 0).mx === 0, 'keyboard default path untouched'); IN.setPad({ layout: 'chords', dz: 9 }); IN.setPad({ layout: 'bogus' });
 console.log(bad.length ? 'FAIL\n' + bad.join('\n') : 'settings-test OK');
