@@ -717,6 +717,7 @@
 
   { // apply saved settings
     const ST = ISO.Profile.data.settings;
+    if (ISO.Access) ISO.Access.clean(ST);      // before anything reads the settings: a corrupt or imported value (key bindings, volume) never reaches input / audio
     ISO.Audio.setVolume(ST.volume); ISO.Audio.setMuted(ST.muted); ISO.Audio.setCrowd(ST.crowd); App.diff = ST.diff || 'normal';
     R.setMap(ISO.Profile.data.map); R.setBall(ISO.Profile.data.ball);
     ISO.Input.setBindings(ST.keys);

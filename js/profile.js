@@ -161,10 +161,34 @@
     if (was < SCHEMA) Q.schema = SCHEMA;      // never lowered: a profile saved by a newer build keeps its number
     return Q;
   }
+  // Valid JSON of the wrong shape (a hand-edited or half-written save) must not brick the game: a top-level value of the wrong type falls back to the fresh one,
+  // credits and the counters become finite numbers, and the career's numeric core is checked before migrate() touches it.
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const num0 = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+  function sane(Q, f) {
+    for (const k of Object.keys(f)) {
+      const v = Q[k], d = f[k];
+      if (v === undefined) continue;
+      if (Array.isArray(d) ? !Array.isArray(v) : d === null ? !(v === null || isObj(v)) : isObj(d) ? !isObj(v) : typeof v !== typeof d) Q[k] = d;
+    }
+    Q.credits = Math.max(0, num0(Q.credits, f.credits));
+    for (const k of Object.keys(f.stats)) if (Q.stats[k] !== undefined) Q.stats[k] = Math.max(0, num0(Q.stats[k], 0));
+    if (!isObj(Q.settings.admin)) Q.settings.admin = f.settings.admin;
+    const C = Q.career;
+    if (C) {
+      const nc = newCareer();
+      if (!isObj(C.attr) || !ATTR_KEYS.every((k) => Number.isFinite(C.attr[k]))) C.attr = nc.attr;
+      if (!isObj(C.base)) delete C.base;
+      if (!Array.isArray(C.ladder)) C.ladder = nc.ladder;
+      for (const k of ['kit', 'look', 'points']) if (!Number.isInteger(C[k]) || C[k] < 0) C[k] = 0;
+      if (typeof C.name !== 'string') C.name = 'YOU';
+    }
+  }
   function load() {
     try { const raw = localStorage.getItem(KEY); if (raw) P = JSON.parse(raw); } catch (e) { P = null; }
     const f = fresh();
-    if (!P || typeof P !== 'object') P = f;
+    if (!P || typeof P !== 'object' || Array.isArray(P)) P = f;
+    sane(P, f);
     for (const k of Object.keys(f)) if (P[k] === undefined) P[k] = f[k];
     for (const k of Object.keys(f.stats)) if (P.stats[k] === undefined) P.stats[k] = 0;
     P.owned = P.owned.filter((id) => ISO.playerById(id));
@@ -222,6 +246,7 @@
   const gapMult = (me, opp) => (me && opp ? Math.round(Math.max(0.5, Math.min(2, 1 + 0.04 * (opp.ovr - me.ovr))) * 100) / 100 : 1);
   const winMult = (diff, me, opp, lvl, set) => { const d = Number.isFinite(lvl) && ISO.AI && ISO.AI.Adapt ? ISO.AI.Adapt.payout(lvl) : WIN_MULT[diff] || 1, g = gapMult(me, opp), sb = set > 0 ? set : 0; return { diff: d, gap: g, set: sb, total: Math.round(d * g * (1 + sb) * 100) / 100 }; };      // lvl: the effective level (adaptive CPU): sandbagging pays less
   function recordMatch(r) {
+    for (const k of ['gf', 'ga', 'skills', 'clears', 'powerGoals']) r[k] = Number.isFinite(r[k]) ? Math.max(0, r[k] | 0) : 0;      // a missing counter must not turn the stats into NaN
     const before = doneSet(), S = P.stats, wm = winMult(r.diff, r.mode === 'cpu' ? r.me : null, r.opp, r.lvl, r.mode === 'cpu' && r.me && ISO.Collection ? ISO.Collection.setBonus(P.owned, (r.me.base || r.me).id) : 0), mult = wm.total;      // Phase 5.6: +5% per completed set the fielded player belongs to (max +15%)
     if (r.adapt && ISO.AI && ISO.AI.Adapt && (r.mode === 'cpu' || r.mode === 'career')) P.adapt = ISO.AI.Adapt.next(P.adapt, r.diff, { gf: r.gf, ga: r.ga, win: r.win, poss: r.poss, sot: r.sot });      // adaptive difficulty: next match's level
     S.matches++; S.goals += r.gf; S.skills += r.skills; S.clears += r.clears; S.powerGoals += r.powerGoals;
